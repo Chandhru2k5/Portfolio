@@ -3,6 +3,9 @@ name: Deploy GitHub Pages
 on:
   push:
     branches: [main]
+  schedule:
+    # Refresh the static activity heatmaps daily at midnight IST (18:30 UTC).
+    - cron: "30 18 * * *"
   workflow_dispatch:
 
 permissions:
