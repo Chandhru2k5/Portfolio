@@ -6,8 +6,7 @@ const baseUrl = import.meta.env.BASE_URL.endsWith("/")
 const oneDay = 24 * 60 * 60 * 1000;
 const now = new Date();
 const endDate = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-const endDayOfWeek = endDate.getDay(); // 0 = Sun
-const startDate = new Date(endDate.getTime() - (52 * 7 + endDayOfWeek) * oneDay);
+const startDate = new Date(endDate.getFullYear(), endDate.getMonth() - 12, 1);
 
 const startMonthName = startDate.toLocaleString('en-US', { month: 'short' });
 const startYear = startDate.getFullYear();
@@ -109,62 +108,75 @@ interface DayItem {
   isFuture: boolean;
 }
 
-interface MonthLabel {
+interface MonthCell extends DayItem {
+  weekIndex: number;
+  weekdayIndex: number;
+}
+
+interface MonthGrid {
   label: string;
-  colIndex: number;
+  x: number;
+  weekCount: number;
+  showLabel: boolean;
+  cells: MonthCell[];
 }
 
-function buildWeeks(dayMap: Record<string, { count: number; level: number }>) {
-  const weeks: DayItem[][] = [];
-  let currentWeek: DayItem[] = [];
-  const monthLabels: MonthLabel[] = [];
-  let lastMonth = -1;
-  let colIdx = 0;
+function buildMonths(dayMap: Record<string, { count: number; level: number }>) {
+  const months: MonthGrid[] = [];
+  const cellStep = 13;
+  const monthGap = 7;
+  let x = 0;
 
-  let cur = new Date(startDate);
-  while (cur <= endDate) {
-    const y = cur.getFullYear();
-    const m = cur.getMonth();
-    const d = cur.getDate();
-    const ds = `${y}-${String(m + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+  for (
+    let monthStart = new Date(startDate.getFullYear(), startDate.getMonth(), 1);
+    monthStart <= endDate;
+    monthStart = new Date(monthStart.getFullYear(), monthStart.getMonth() + 1, 1)
+  ) {
+    const year = monthStart.getFullYear();
+    const month = monthStart.getMonth();
+    const firstWeekday = new Date(year, month, 1).getDay();
+    const daysInMonth = new Date(year, month + 1, 0).getDate();
+    const cells: MonthCell[] = [];
+    let weekCount = 0;
 
-    if (m !== lastMonth && currentWeek.length === 0) {
-      monthLabels.push({
-        label: cur.toLocaleString('en-US', { month: 'short' }),
-        colIndex: colIdx,
+    for (let day = 1; day <= daysInMonth; day++) {
+      const date = new Date(year, month, day);
+      if (date < startDate || date > endDate) continue;
+
+      const weekIndex = Math.floor((firstWeekday + day - 1) / 7);
+      const dateStr = `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+      const info = dayMap[dateStr] || { count: 0, level: 0 };
+      cells.push({
+        date: dateStr,
+        formattedDate: formatDisplayDate(dateStr),
+        count: info.count,
+        level: info.level,
+        isFuture: date > now,
+        weekIndex,
+        weekdayIndex: date.getDay(),
       });
-      lastMonth = m;
+      weekCount = Math.max(weekCount, weekIndex + 1);
     }
 
-    const info = dayMap[ds] || { count: 0, level: 0 };
-    currentWeek.push({
-      date: ds,
-      formattedDate: formatDisplayDate(ds),
-      count: info.count,
-      level: info.level,
-      isFuture: cur > now,
-    });
-
-    if (currentWeek.length === 7) {
-      weeks.push(currentWeek);
-      currentWeek = [];
-      colIdx++;
+    if (cells.length) {
+      const isShortCurrentMonth =
+        year === endDate.getFullYear() && month === endDate.getMonth() && endDate.getDate() < 7;
+      months.push({
+        label: monthStart.toLocaleString('en-US', { month: 'short' }),
+        x,
+        weekCount,
+        showLabel: !isShortCurrentMonth,
+        cells,
+      });
+      x += weekCount * cellStep + monthGap;
     }
-    cur = new Date(cur.getTime() + oneDay);
   }
 
-  if (currentWeek.length > 0) {
-    while (currentWeek.length < 7) {
-      currentWeek.push({ date: '', formattedDate: '', count: 0, level: 0, isFuture: true });
-    }
-    weeks.push(currentWeek);
-  }
-
-  return { weeks, monthLabels };
+  return { months, width: Math.max(0, x - monthGap) };
 }
 
-const lcGrid = buildWeeks(lcDayMap);
-const ghGrid = buildWeeks(ghDayMap);
+const lcGrid = buildMonths(lcDayMap);
+const ghGrid = buildMonths(ghDayMap);
 ---
 
 <section id="activity" class="w-full py-16 border-t border-[#ffffff10] text-[var(--white)] relative">
@@ -228,32 +240,15 @@ const ghGrid = buildWeeks(ghDayMap);
       <div class="w-full flex justify-center">
         <div class="heatmap-scroll max-w-[740px] w-full overflow-x-auto pb-2">
           <svg
-            viewBox="0 0 695 112"
+            viewBox={`0 0 ${lcGrid.width} 118`}
             class="w-full min-w-[620px] h-auto select-none"
             xmlns="http://www.w3.org/2000/svg"
           >
-            <!-- Month Labels -->
-            {
-              lcGrid.monthLabels.map((m) => (
-                <text
-                  x={m.colIndex * 13}
-                  y="11"
-                  fill="#71717a"
-                  font-size="9.5"
-                  font-weight="500"
-                  font-family="'Montserrat Variable', system-ui, sans-serif"
-                >
-                  {m.label}
-                </text>
-              ))
-            }
-
-            <!-- Grid Rectangles -->
-            {
-              lcGrid.weeks.map((week, colIdx) =>
-                week.map((day, rowIdx) => {
-                  const x = colIdx * 13;
-                  const y = 18 + rowIdx * 13;
+            {lcGrid.months.map((month) => (
+              <g>
+                {month.cells.map((day) => {
+                  const x = month.x + day.weekIndex * 13;
+                  const y = 8 + day.weekdayIndex * 13;
                   const fill = day.isFuture ? '#121216' : (colorMap[day.level] || '#18181d');
                   const tooltipContent = day.isFuture
                     ? ''
@@ -271,9 +266,22 @@ const ghGrid = buildWeeks(ghDayMap);
                       aria-label={tooltipContent}
                     />
                   );
-                })
-              )
-            }
+                })}
+                {month.showLabel && (
+                  <text
+                    x={month.x + (month.weekCount * 13) / 2}
+                    y="111"
+                    fill="#71717a"
+                    font-size="9.5"
+                    font-weight="500"
+                    font-family="'Montserrat Variable', system-ui, sans-serif"
+                    text-anchor="middle"
+                  >
+                    {month.label}
+                  </text>
+                )}
+              </g>
+            ))}
           </svg>
         </div>
       </div>
@@ -332,32 +340,15 @@ const ghGrid = buildWeeks(ghDayMap);
       <div class="w-full flex justify-center">
         <div class="heatmap-scroll max-w-[740px] w-full overflow-x-auto pb-2">
           <svg
-            viewBox="0 0 695 112"
+            viewBox={`0 0 ${ghGrid.width} 118`}
             class="w-full min-w-[620px] h-auto select-none"
             xmlns="http://www.w3.org/2000/svg"
           >
-            <!-- Month Labels -->
-            {
-              ghGrid.monthLabels.map((m) => (
-                <text
-                  x={m.colIndex * 13}
-                  y="11"
-                  fill="#71717a"
-                  font-size="9.5"
-                  font-weight="500"
-                  font-family="'Montserrat Variable', system-ui, sans-serif"
-                >
-                  {m.label}
-                </text>
-              ))
-            }
-
-            <!-- Grid Rectangles -->
-            {
-              ghGrid.weeks.map((week, colIdx) =>
-                week.map((day, rowIdx) => {
-                  const x = colIdx * 13;
-                  const y = 18 + rowIdx * 13;
+            {ghGrid.months.map((month) => (
+              <g>
+                {month.cells.map((day) => {
+                  const x = month.x + day.weekIndex * 13;
+                  const y = 8 + day.weekdayIndex * 13;
                   const fill = day.isFuture ? '#121216' : (colorMap[day.level] || '#18181d');
                   const tooltipContent = day.isFuture
                     ? ''
@@ -375,9 +366,22 @@ const ghGrid = buildWeeks(ghDayMap);
                       aria-label={tooltipContent}
                     />
                   );
-                })
-              )
-            }
+                })}
+                {month.showLabel && (
+                  <text
+                    x={month.x + (month.weekCount * 13) / 2}
+                    y="111"
+                    fill="#71717a"
+                    font-size="9.5"
+                    font-weight="500"
+                    font-family="'Montserrat Variable', system-ui, sans-serif"
+                    text-anchor="middle"
+                  >
+                    {month.label}
+                  </text>
+                )}
+              </g>
+            ))}
           </svg>
         </div>
       </div>
